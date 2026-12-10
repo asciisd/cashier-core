@@ -1,3 +1,7 @@
+## 3.7.1
+
+- Test against Laravel 13 and PHP 8.5/8.6: dev dependencies allow `orchestra/testbench` ^11, `phpunit/phpunit` ^12 and `pestphp/pest-plugin-laravel` ^4. No runtime change.
+
 ## 3.7.0
 
 - New `TransactionType::IbPayout` (`ib_payout`, label "IB Payout", MT5 prefix `IBP`, a credit). Commission paid to an introducing broker is earned money; hosts were recording it as `Bonus`, which put it among promotional credits in every report. Hosts with an exhaustive `match` on `TransactionType` must add the case.
