@@ -139,6 +139,8 @@ final class PayCrossBorderClient
         try {
             $response = $this->writer()->post($this->baseUrl.self::API.'/fxratequotation/api', $body);
         } catch (ConnectionException|RequestException $e) {
+            $this->forgetTokenIfUnauthorized($e);
+
             throw new PaymentProcessingException("PayCrossBorder quote failed: {$e->getMessage()}");
         }
 
@@ -153,11 +155,18 @@ final class PayCrossBorderClient
      * @param  array<string, mixed>  $body  the payout object, without the `payout` wrapper
      *
      * @throws ConnectionException when PCB did not answer — the payout may exist
+     * @throws RequestException when the answer broke off after an error status — the payout may exist
      * @throws PaymentProcessingException when login fails (nothing was sent)
      */
     public function payout(array $body): Response
     {
-        $response = $this->writer()->post($this->baseUrl.self::API.'/payoutProcess/api', ['payout' => $body]);
+        try {
+            $response = $this->writer()->post($this->baseUrl.self::API.'/payoutProcess/api', ['payout' => $body]);
+        } catch (RequestException $e) {
+            $this->forgetTokenIfUnauthorized($e);
+
+            throw $e;
+        }
 
         if ($response->status() === 401) {
             $this->forgetToken();
@@ -232,10 +241,23 @@ final class PayCrossBorderClient
                 $response = $this->reader()->get($url);
             }
         } catch (ConnectionException|RequestException $e) {
+            $this->forgetTokenIfUnauthorized($e);
+
             throw new PaymentProcessingException("PayCrossBorder {$what} failed: {$e->getMessage()}");
         }
 
         return $this->accepted($what, $response);
+    }
+
+    /**
+     * A 401 whose body broke off still says the token was refused. Without
+     * this the stale token would stay cached until a 401 arrived whole.
+     */
+    private function forgetTokenIfUnauthorized(ConnectionException|RequestException $e): void
+    {
+        if ($e instanceof RequestException && $e->response->status() === 401) {
+            $this->forgetToken();
+        }
     }
 
     /**

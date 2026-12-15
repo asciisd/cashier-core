@@ -1,3 +1,7 @@
+## 3.7.3
+
+- PayCrossBorder forgets its cached token when a 401 breaks off before its body arrives. On Guzzle 8 such a 401 reaches Laravel's HTTP client as `RequestException` and never got to the status check that resets the token, so the refused token stayed cached until a 401 arrived whole. `quote()`, the reads (`balance()`, `transaction()`) and `payout()` now reset it; the exceptions they raise are unchanged. A read is not re-read after a broken 401, unlike after a whole one.
+
 ## 3.7.2
 
 - Guzzle 8: a transfer that breaks after an error status arrived (a 4xx/5xx whose body then stalls) reaches Laravel's HTTP client as `RequestException`, where Guzzle 7 always gave `ConnectionException`. Every place that caught only `ConnectionException` now catches both, with the same outcome as a timeout: Heropayment balance preflight (refused), Heropayment, Digiblox and PayCrossBorder payout sends (`PayoutOutcomeUnknownException`), their payout lookups and `WithdrawalWorkflow`'s lookup backstop (`PayoutOutcomeUnknownException`, never "not found", so a broken 404 cannot lead to a resend), and PayCrossBorder login, quote and reads (`PaymentProcessingException`). No change on Guzzle 7.

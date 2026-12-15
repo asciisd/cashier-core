@@ -124,6 +124,34 @@ it('forgets the token when a call answers 401', function () {
     expect($client->token())->toBe('new');
 });
 
+it('forgets the token when a 401 breaks off before its body arrives', function (string $endpoint, Closure $call) {
+    // Guzzle 8 hands such a 401 to Laravel's client as a RequestException,
+    // so it never reaches the status check a whole 401 does.
+    PayCrossBorderApi::fake([
+        'token' => Http::sequence()->push(PayCrossBorderApi::token('old'))->push(PayCrossBorderApi::token('new')),
+        $endpoint => fn () => throw Http::failedRequest(['error' => 'invalid_token'], 401),
+    ]);
+    $client = pcbClient();
+
+    expect(fn () => $call($client))->toThrow(Exception::class);
+    expect($client->token())->toBe('new');
+})->with([
+    'quote' => ['quote', fn (PayCrossBorderClient $client) => $client->quote([])],
+    'read' => ['balance', fn (PayCrossBorderClient $client) => $client->balance('1000008444')],
+    'payout' => ['payout', fn (PayCrossBorderClient $client) => $client->payout([])],
+]);
+
+it('keeps the token when a call breaks off after another error status', function () {
+    PayCrossBorderApi::fake([
+        'token' => Http::sequence()->push(PayCrossBorderApi::token('old'))->push(PayCrossBorderApi::token('new')),
+        'quote' => fn () => throw Http::failedRequest(['resultCode' => '500'], 500),
+    ]);
+    $client = pcbClient();
+
+    expect(fn () => $client->quote([]))->toThrow(PaymentProcessingException::class);
+    expect($client->token())->toBe('old');
+});
+
 it('retries a read once with a fresh token after a 401', function () {
     PayCrossBorderApi::fake([
         'token' => Http::sequence()->push(PayCrossBorderApi::token('old'))->push(PayCrossBorderApi::token('new')),
