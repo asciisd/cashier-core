@@ -73,6 +73,14 @@ it('turns a login timeout into a PaymentProcessingException', function () {
     expect(fn () => pcbClient()->token())->toThrow(PaymentProcessingException::class, 'cURL error 28');
 });
 
+it('turns a login that breaks after an error status into a PaymentProcessingException', function () {
+    // Guzzle 8: a transfer that breaks after an error status arrived reaches
+    // Laravel's client as a RequestException, not a ConnectionException.
+    PayCrossBorderApi::fake(['token' => fn () => throw Http::failedRequest(['error' => 'server_error'], 500)]);
+
+    expect(fn () => pcbClient()->token())->toThrow(PaymentProcessingException::class, 'status code 500');
+});
+
 it('expires the cached token a minute before PCB does', function () {
     PayCrossBorderApi::fake(['token' => Http::sequence()
         ->push(PayCrossBorderApi::token('first', 120))
@@ -158,6 +166,13 @@ it('reads the wallet list for the wallet owner', function () {
     expect($balance['walletList'])->toHaveCount(2);
     Http::assertSent(fn (Request $request) => $request->method() === 'GET'
         && $request->url() === 'https://pcb.test/ewallet/api/v1/wallet/walletOwner/1000008444');
+});
+
+it('turns a read that breaks after an error status into a PaymentProcessingException', function () {
+    PayCrossBorderApi::fake(['balance' => fn () => throw Http::failedRequest(['resultCode' => '500'], 500)]);
+
+    expect(fn () => pcbClient()->balance('1000008444'))
+        ->toThrow(PaymentProcessingException::class, 'status code 500');
 });
 
 it('turns a read timeout into a PaymentProcessingException', function () {

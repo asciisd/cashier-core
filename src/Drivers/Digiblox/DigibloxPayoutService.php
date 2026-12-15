@@ -12,6 +12,7 @@ use Asciisd\CashierCore\Enums\PayoutState;
 use Asciisd\CashierCore\Exceptions\PaymentProcessingException;
 use Asciisd\CashierCore\Exceptions\PayoutOutcomeUnknownException;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\RequestException;
 
 /**
  * Crypto withdrawal payouts over Digiblox's Centralized Transfer API.
@@ -88,7 +89,7 @@ final class DigibloxPayoutService implements SendsPayouts
 
         try {
             $transfer = $this->transfers->status($reference);
-        } catch (ConnectionException|PaymentProcessingException $e) {
+        } catch (ConnectionException|RequestException|PaymentProcessingException $e) {
             throw new PayoutOutcomeUnknownException("Digiblox transfer lookup failed for {$reference}: {$e->getMessage()}", previous: $e);
         }
 

@@ -9,6 +9,7 @@ use Asciisd\CashierCore\Exceptions\PayoutOutcomeUnknownException;
 use Asciisd\CashierCore\Exceptions\PayoutRejectedException;
 use Asciisd\CashierCore\Support\PspHttp;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\RequestException;
 
 /**
  * Centralized Transfer — crypto withdrawals.
@@ -157,7 +158,7 @@ class DigibloxTransferService
                 ->withToken($token)
                 ->acceptJson()
                 ->post($this->baseUrl().'/gateway/api/v1/v3/transfers/centralized', $body);
-        } catch (ConnectionException $e) {
+        } catch (ConnectionException|RequestException $e) {
             throw new PayoutOutcomeUnknownException(
                 'Digiblox did not answer the withdrawal request ('.$e->getMessage().'). The transfer may or may not '
                 .'have been created — do NOT retry. Find it in the Digiblox dashboard by its note before any action.',

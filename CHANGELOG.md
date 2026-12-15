@@ -1,3 +1,7 @@
+## 3.7.2
+
+- Guzzle 8: a transfer that breaks after an error status arrived (a 4xx/5xx whose body then stalls) reaches Laravel's HTTP client as `RequestException`, where Guzzle 7 always gave `ConnectionException`. Every place that caught only `ConnectionException` now catches both, with the same outcome as a timeout: Heropayment balance preflight (refused), Heropayment, Digiblox and PayCrossBorder payout sends (`PayoutOutcomeUnknownException`), their payout lookups and `WithdrawalWorkflow`'s lookup backstop (`PayoutOutcomeUnknownException`, never "not found", so a broken 404 cannot lead to a resend), and PayCrossBorder login, quote and reads (`PaymentProcessingException`). No change on Guzzle 7.
+
 ## 3.7.1
 
 - Test against Laravel 13 and PHP 8.5/8.6: dev dependencies allow `orchestra/testbench` ^11, `phpunit/phpunit` ^12 and `pestphp/pest-plugin-laravel` ^4. No runtime change.

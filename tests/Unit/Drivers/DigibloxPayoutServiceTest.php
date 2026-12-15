@@ -182,6 +182,15 @@ it('treats an unreadable or mismatched lookup answer as an unknown outcome', fun
     'server error' => [fn () => Http::response(['message' => 'boom'], 500), 'lookup failed'],
 ]);
 
+it('turns a lookup that breaks after an error status into an unknown outcome', function () {
+    // Guzzle 8: a transfer that breaks after an error status arrived reaches
+    // Laravel's client as a RequestException, not a ConnectionException.
+    dbxFake(['https://digiblox.test/gateway/api/v1/transfers/*' => fn () => throw Http::failedRequest(['message' => 'boom'], 500)]);
+
+    expect(fn () => (new DigibloxPayoutService(dbxServiceConfig()))->lookup('WD-01TEST', 'Qk1Z'))
+        ->toThrow(PayoutOutcomeUnknownException::class);
+});
+
 it('turns a connection failure during lookup into an unknown outcome', function () {
     dbxFake(['https://digiblox.test/gateway/api/v1/transfers/*' => fn () => throw new \Illuminate\Http\Client\ConnectionException('timed out')]);
 

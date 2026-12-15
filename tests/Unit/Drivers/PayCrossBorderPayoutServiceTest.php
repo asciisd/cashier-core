@@ -38,12 +38,18 @@ function pcbPayoutSent(): ?Request
 
 /**
  * Datasets load before the app boots, so they hold plain data and the test
- * turns it into a stub: 'timeout', or ['json' => …, 'body' => …, 'status' => …].
+ * turns it into a stub: 'timeout', 'broken', or ['json' => …, 'body' => …, 'status' => …].
  */
 function pcbStub(array|string $spec): mixed
 {
     if ($spec === 'timeout') {
         return fn () => throw new ConnectionException('cURL error 28');
+    }
+
+    // Guzzle 8: a transfer that breaks after an error status arrived reaches
+    // Laravel's client as a RequestException, not a ConnectionException.
+    if ($spec === 'broken') {
+        return fn () => throw Http::failedRequest(['resultCode' => '500'], 500);
     }
 
     return Http::response($spec['body'] ?? $spec['json'] ?? [], $spec['status'] ?? 200);
@@ -127,6 +133,7 @@ it('refuses preflight on balance problems', function (array|string $balance, str
     'no main wallet' => [['json' => ['resultCode' => '0', 'walletList' => []]], PayoutPreflight::BALANCE_UNAVAILABLE],
     'result code' => [['json' => ['resultCode' => '9', 'resultDescription' => 'nope']], PayoutPreflight::BALANCE_UNAVAILABLE],
     'timeout' => ['timeout', PayoutPreflight::BALANCE_UNAVAILABLE],
+    'broken transfer' => ['broken', PayoutPreflight::BALANCE_UNAVAILABLE],
 ]);
 
 // --- send --------------------------------------------------------------------
@@ -230,6 +237,7 @@ it('refuses to send when the quote is unusable', function (array|string $quote, 
     'different amount' => [['json' => PayCrossBorderApi::quote(['payinAmount' => '99.50'])], 'quoted 99.50 for a 100.00 payout'],
     'no code' => [['json' => PayCrossBorderApi::quote(['code' => null])], 'without code'],
     'timeout' => ['timeout', 'cURL error 28'],
+    'broken transfer' => ['broken', 'status code 500'],
     'zero payoutAmount' => [['json' => PayCrossBorderApi::quote(['payoutAmount' => '0'])], 'invalid payoutAmount'],
     'negative fxRateValue' => [['json' => PayCrossBorderApi::quote(['fxRateValue' => '-1'])], 'invalid fxRateValue'],
     'non-numeric senderMargin' => [['json' => PayCrossBorderApi::quote(['senderMargin' => 'abc'])], 'invalid senderMargin'],
@@ -264,6 +272,7 @@ it('treats ambiguous payout answers as unknown', function (array|string $payout,
         ->toThrow(PayoutOutcomeUnknownException::class, $message);
 })->with([
     'timeout' => ['timeout', 'did not answer'],
+    'broken transfer' => ['broken', 'did not answer'],
     '500' => [['json' => ['resultCode' => '500'], 'status' => 500], 'returned 500'],
     '409' => [['status' => 409], 'returned 409'],
     'success without reference' => [['json' => ['resultCode' => '0', 'payoutResponseBean' => []]], 'without a transaction reference'],
@@ -305,6 +314,7 @@ it('never returns null from lookup', function (?string $reference, array|string|
     'other order' => ['197930', ['json' => PayCrossBorderApi::transaction(['senderUniqueId' => 'PAYXPY29FF'])], 'belongs to PAYXPY29FF'],
     'enquiry failed' => ['197930', ['json' => ['resultCode' => '9'], 'status' => 500], 'lookup failed'],
     'timeout' => ['197930', 'timeout', 'lookup failed'],
+    'broken transfer' => ['197930', 'broken', 'lookup failed'],
 ]);
 
 it('has no payout callbacks', function () {

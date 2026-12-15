@@ -407,6 +407,19 @@ it('types an unexpected 2xx as an unknown outcome, because a transfer may exist'
         ->toThrow(PayoutOutcomeUnknownException::class);
 });
 
+it('types a create call that breaks after an error status as an unknown outcome', function () {
+    // Guzzle 8: a transfer that breaks after an error status arrived reaches
+    // Laravel's client as a RequestException, not a ConnectionException.
+    Http::fake([
+        'https://digiblox.test/gateway/api/v1/auth/login/jwt' => Http::response(['token' => 'jwt']),
+        'https://digiblox.test/gateway/api/v1/v3/transfers/centralized' => fn () => throw Http::failedRequest(['message' => 'boom'], 500),
+    ]);
+
+    expect(fn () => transferService()
+        ->create('25', '0x91bF3A2cE67D5F12B4C98aE45F8dA12C3eF98765', 'ETHEREUM', 'USDT'))
+        ->toThrow(PayoutOutcomeUnknownException::class, 'do NOT retry');
+});
+
 it('types a timeout on the create call as an unknown outcome', function () {
     Http::fake([
         'https://digiblox.test/gateway/api/v1/auth/login/jwt' => Http::response(['token' => 'jwt']),

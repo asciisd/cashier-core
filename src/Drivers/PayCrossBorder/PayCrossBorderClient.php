@@ -7,6 +7,7 @@ namespace Asciisd\CashierCore\Drivers\PayCrossBorder;
 use Asciisd\CashierCore\Exceptions\PaymentProcessingException;
 use Asciisd\CashierCore\Support\PspHttp;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Cache;
@@ -96,7 +97,7 @@ final class PayCrossBorderClient
                 'username' => $this->username,
                 'password' => $this->loginPassword(),
             ]);
-        } catch (ConnectionException $e) {
+        } catch (ConnectionException|RequestException $e) {
             throw new PaymentProcessingException("Could not reach PayCrossBorder to log in: {$e->getMessage()}");
         }
 
@@ -137,7 +138,7 @@ final class PayCrossBorderClient
     {
         try {
             $response = $this->writer()->post($this->baseUrl.self::API.'/fxratequotation/api', $body);
-        } catch (ConnectionException $e) {
+        } catch (ConnectionException|RequestException $e) {
             throw new PaymentProcessingException("PayCrossBorder quote failed: {$e->getMessage()}");
         }
 
@@ -230,7 +231,7 @@ final class PayCrossBorderClient
                 $this->forgetToken();
                 $response = $this->reader()->get($url);
             }
-        } catch (ConnectionException $e) {
+        } catch (ConnectionException|RequestException $e) {
             throw new PaymentProcessingException("PayCrossBorder {$what} failed: {$e->getMessage()}");
         }
 

@@ -13,6 +13,7 @@ use Asciisd\CashierCore\Exceptions\PaymentProcessingException;
 use Asciisd\CashierCore\Exceptions\PayoutOutcomeUnknownException;
 use Asciisd\CashierCore\Exceptions\PayoutRejectedException;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\Client\Response;
 
 /**
@@ -179,7 +180,7 @@ final class PayCrossBorderPayoutService implements SendsPayouts
 
         try {
             $response = $this->client->payout($body);
-        } catch (ConnectionException $e) {
+        } catch (ConnectionException|RequestException $e) {
             throw new PayoutOutcomeUnknownException(
                 "PayCrossBorder did not answer the payout request ({$e->getMessage()}). "
                 .'It may have been created — do not resend before checking its status.',

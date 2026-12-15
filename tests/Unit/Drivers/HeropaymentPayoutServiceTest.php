@@ -159,6 +159,16 @@ it('refuses when the balance lookup times out', function () {
     expect(hpService()->preflight(hpRequest())->reason)->toBe(PayoutPreflight::BALANCE_UNAVAILABLE);
 });
 
+it('refuses when the balance lookup breaks after an error status arrived', function () {
+    // Guzzle 8: a transfer that breaks after an error status arrived reaches
+    // Laravel's client as a RequestException, not a ConnectionException.
+    HeropaymentPayoutApi::fake([
+        'balance' => fn () => throw Http::failedRequest(['message' => 'internal server error'], 500),
+    ]);
+
+    expect(hpService()->preflight(hpRequest())->reason)->toBe(PayoutPreflight::BALANCE_UNAVAILABLE);
+});
+
 // --- Review Focus 4: malformed balance strings ------------------------------
 
 it('refuses a malformed balance string instead of crashing', function (string $balance) {
@@ -290,6 +300,7 @@ it('reports unknown on a 5xx, a timeout, or a 2xx without an id', function (mixe
 })->with([
     '500' => fn () => Http::response(['message' => 'internal server error'], 500),
     'timeout' => fn () => fn () => throw new ConnectionException('cURL error 28: timed out'),
+    'broken after a 500' => fn () => fn () => throw Http::failedRequest(['message' => 'internal server error'], 500),
     '200 no id' => fn () => Http::response(['status' => 'waiting']),
 ]);
 
@@ -336,6 +347,8 @@ it('throws outcome-unknown when the lookup itself fails', function (mixed $answe
     '500' => fn () => Http::response(['message' => 'internal server error'], 500),
     '403' => fn () => Http::response(['message' => 'Forbidden'], 403),
     'timeout' => fn () => fn () => throw new ConnectionException('cURL error 28: timed out'),
+    // Never "not found": the 404 did not arrive whole, so it proves nothing.
+    'broken after a 404' => fn () => fn () => throw Http::failedRequest(['message' => 'Not found'], 404),
     '200 no id' => fn () => Http::response(['status' => 'waiting']),
     '200 non-array' => fn () => Http::response('"ok"'),
 ]);

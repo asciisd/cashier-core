@@ -38,6 +38,7 @@ use Asciisd\CashierCore\Models\AdminAction;
 use Asciisd\CashierCore\Models\Transaction;
 use Asciisd\CashierCore\Support\TransferClaim;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -1063,7 +1064,7 @@ class WithdrawalWorkflow
     {
         try {
             return $provider->lookup($orderId, $reference);
-        } catch (ConnectionException $e) {
+        } catch (ConnectionException|RequestException $e) {
             throw new PayoutOutcomeUnknownException("Payout lookup failed for order {$orderId}: {$e->getMessage()}", previous: $e);
         }
     }

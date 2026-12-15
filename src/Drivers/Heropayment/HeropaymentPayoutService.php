@@ -13,6 +13,7 @@ use Asciisd\CashierCore\Exceptions\PayoutOutcomeUnknownException;
 use Asciisd\CashierCore\Exceptions\PayoutRejectedException;
 use Asciisd\CashierCore\Support\WebhookRoute;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\Client\Response;
 
 /**
@@ -89,7 +90,7 @@ final class HeropaymentPayoutService implements SendsPayouts
         // unreadable balance — refuse, never pass.
         try {
             $wallet = $this->client->getBalance();
-        } catch (ConnectionException) {
+        } catch (ConnectionException|RequestException) {
             return PayoutPreflight::refused(
                 PayoutPreflight::BALANCE_UNAVAILABLE,
                 'The Heropayments balance could not be read. Nothing was sent.',
@@ -150,7 +151,7 @@ final class HeropaymentPayoutService implements SendsPayouts
 
         try {
             $response = $this->client->createWithdrawal($body);
-        } catch (ConnectionException $e) {
+        } catch (ConnectionException|RequestException $e) {
             throw new PayoutOutcomeUnknownException(
                 "Heropayments did not answer the withdrawal request ({$e->getMessage()}). "
                 .'It may have been created — do not resend before checking its status.',
@@ -219,7 +220,7 @@ final class HeropaymentPayoutService implements SendsPayouts
     {
         try {
             $response = $this->client->getPaymentByOrderIdResponse($externalOrderId);
-        } catch (ConnectionException $e) {
+        } catch (ConnectionException|RequestException $e) {
             throw new PayoutOutcomeUnknownException(
                 "Heropayments lookup failed for order {$externalOrderId}: {$e->getMessage()}",
             );
