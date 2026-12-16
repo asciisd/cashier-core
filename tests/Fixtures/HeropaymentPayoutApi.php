@@ -78,8 +78,8 @@ final class HeropaymentPayoutApi
                 return $answer instanceof Closure ? $answer($request) : $answer;
             }
 
-            if (str_starts_with($path, '/v2/payments/order/')) {
-                $answer = $o['lookup'] ?? Http::response(['message' => 'Not found'], 404);
+            if ($path === '/v2/payments') {
+                $answer = $o['lookup'] ?? Http::response(self::payments());
 
                 return $answer instanceof Closure ? $answer($request) : $answer;
             }
@@ -103,9 +103,22 @@ final class HeropaymentPayoutApi
                     ['networkfee' => '9.0', 'ticker' => 'usdttrc20', 'type' => 'deposit'],
                     ['networkfee' => $o['fee'], 'ticker' => $o['fee_ticker'], 'type' => 'withdrawal'],
                 ]),
-                default => Http::response([], 404),
+                // What production answers for a path it does not serve, such
+                // as the documented `/v2/payments/order/{id}`.
+                default => Http::response(['message' => "Route GET:{$path} not found", 'error' => 'Not Found', 'statusCode' => 404], 404),
             };
         });
+    }
+
+    /**
+     * A `GET /v2/payments` page. Empty is how an unknown order id is answered.
+     *
+     * @param  array<string, mixed>  ...$items
+     * @return array{count: int, items: list<array<string, mixed>>}
+     */
+    public static function payments(array ...$items): array
+    {
+        return ['count' => count($items), 'items' => array_values($items)];
     }
 
     /**

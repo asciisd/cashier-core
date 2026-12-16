@@ -138,7 +138,7 @@ it('finds a resend whose sender died at the provider instead of posting a third 
 
             return Http::response(HeropaymentPayoutApi::withdrawal(['externalOrderId' => 'WD-01TEST-2']));
         },
-        'lookup' => Http::response(HeropaymentPayoutApi::withdrawal(['externalOrderId' => 'WD-01TEST-2', 'status' => 'sending'])),
+        'lookup' => Http::response(HeropaymentPayoutApi::payments(HeropaymentPayoutApi::withdrawal(['externalOrderId' => 'WD-01TEST-2', 'status' => 'sending']))),
     ]);
 
     markSend($transaction);

@@ -1,3 +1,10 @@
+## Unreleased
+
+- Heropayment lookups by order id work. They called the documented `GET /v2/payments/order/{id}`, which does not exist in production and answers 404 for every order, and that 404 was read as "not found". So an unknown payout could be marked failed by `syncPayout()`, and then refunded or sent again under a new order id, although it had landed. `HeropaymentPayoutService::lookup()` now reads `GET /v2/payments?externalOrderId=`: only a well-formed empty list is "not found". Any HTTP error (a 404 included) or any other answer throws `PayoutOutcomeUnknownException`.
+- Deposit sync used the same route and never found a Heropayment deposit. It now does, and it carries the same settlement figures as a callback, so an underpaid deposit recovered by sync is credited only for what arrived.
+- A repeat payment recovered by sync is credited its share of the original invoice. It was credited the whole invoice. When the original cannot be found it is not synced.
+- `HeropaymentClient::getPaymentByOrderIdResponse()` is replaced by `getPaymentsByOrderIdResponse()`, which returns the list response. Hosts that fake `/v2/payments/order/*` in tests must fake `/v2/payments` with `{count, items}` instead.
+
 ## 3.7.4
 
 - `WithdrawalWorkflow::sendPayout()` can no longer lead to a second payout when the sending process dies. The row is saved as `payout_state = unknown` (with `metadata.payout_sending_at`, `WithdrawalWorkflow::SENDING_KEY`) right before the payout is posted, so a process that dies before saving the outcome leaves an unknown payout: a resend looks it up first, and cancel is refused. Until now the row still read as unsent or failed once its claim went stale after 10 minutes, and was posted again: under a new order id for a Heropayments resend, and with nothing to stop a duplicate at Digiblox. Hosts must not call `sendPayout()` inside a database transaction: the mark has to be committed before the payout is posted.

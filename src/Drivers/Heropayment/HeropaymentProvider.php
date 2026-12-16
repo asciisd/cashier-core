@@ -177,7 +177,20 @@ class HeropaymentProvider implements IdentifiesRepeatPayments, PaymentProcessorI
             return null;
         }
 
-        return $this->adapter->fromProviderPayload($transactionId, $payload);
+        $expected = null;
+
+        // A repeat payment is worth its share of the original invoice. Without
+        // the original it cannot be measured, so it is not synced at all.
+        if (str_contains($transactionId, self::REPEAT_SEPARATOR)) {
+            $original = $this->client->getPaymentByOrderId(Str::before($transactionId, self::REPEAT_SEPARATOR));
+            $expected = (float) ($original['payAmount'] ?? 0);
+
+            if ($expected <= 0.0) {
+                return null;
+            }
+        }
+
+        return $this->adapter->fromProviderPayload($transactionId, $payload, $expected);
     }
 
     public function getPaymentStatus(string $transactionId): string

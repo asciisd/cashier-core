@@ -213,35 +213,50 @@ final class HeropaymentPayoutService implements SendsPayouts
 
     /**
      * Tri-state on purpose: a lookup that failed must never read as "not
-     * found", or an unknown payout that landed would be sent a second time.
-     * Only a 404 is "not found" (quirks #14, unverified).
+     * found", or a payout that landed would be sent a second time or refunded.
+     *
+     * Only a well-formed, empty page is "not found". An HTTP error never is, a
+     * 404 included: that is how Heropayments answers a route that is missing.
      */
     public function lookup(string $externalOrderId, ?string $reference = null): ?PayoutReceipt
     {
         try {
-            $response = $this->client->getPaymentByOrderIdResponse($externalOrderId);
+            $response = $this->client->getPaymentsByOrderIdResponse($externalOrderId);
         } catch (ConnectionException|RequestException $e) {
-            throw new PayoutOutcomeUnknownException(
-                "Heropayments lookup failed for order {$externalOrderId}: {$e->getMessage()}",
-            );
+            throw $this->lookupFailed($externalOrderId, $e->getMessage());
         }
 
-        if ($response->status() === 404) {
+        if (! $response->successful()) {
+            throw $this->lookupFailed($externalOrderId, "HTTP {$response->status()} {$this->errorMessage($response)}");
+        }
+
+        $page = $response->json();
+
+        if (! is_array($page) || ! is_array($page['items'] ?? null) || ! is_numeric($page['count'] ?? null)) {
+            throw $this->lookupFailed($externalOrderId, 'the answer is not a payment list');
+        }
+
+        if ($page['items'] === [] && (int) $page['count'] === 0) {
             return null;
         }
 
-        $payload = $response->successful() ? $response->json() : null;
+        $payout = count($page['items']) === 1 ? reset($page['items']) : null;
 
-        if (! is_array($payload) || (string) ($payload['id'] ?? '') === '') {
-            throw new PayoutOutcomeUnknownException(sprintf(
-                'Heropayments lookup failed for order %s: HTTP %d%s.',
-                $externalOrderId,
-                $response->status(),
-                $response->successful() ? ' without a payment id' : ' '.$this->errorMessage($response),
-            ));
+        // Order ids are unique per merchant, so anything but this one payout
+        // means the filter was not applied as expected.
+        if (! is_array($payout)
+            || ($payout['externalOrderId'] ?? null) !== $externalOrderId
+            || ($payout['transactionType'] ?? null) !== self::WITHDRAWAL
+            || (string) ($payout['id'] ?? '') === '') {
+            throw $this->lookupFailed($externalOrderId, 'the answer is not this one payout');
         }
 
-        return $this->adapter->payoutReceipt($payload);
+        return $this->adapter->payoutReceipt($payout);
+    }
+
+    private function lookupFailed(string $externalOrderId, string $reason): PayoutOutcomeUnknownException
+    {
+        return new PayoutOutcomeUnknownException("Heropayments lookup failed for order {$externalOrderId}: {$reason}.");
     }
 
     public function parsePayoutWebhook(array $payload): PayoutReceipt

@@ -17,6 +17,8 @@ class HeropaymentClient
      */
     private const JSON_FLAGS = JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE;
 
+    private const ORDER_PAGE_SIZE = 50;
+
     public function __construct(
         private readonly string $baseUrl,
         private readonly string $apiKey,
@@ -157,34 +159,49 @@ class HeropaymentClient
     }
 
     /**
-     * Payment status by our external order id.
+     * The payment opened for our external order id, or null when none is
+     * found or the request fails.
+     *
+     * Read from the filtered list: the documented `/v2/payments/order/{id}`
+     * does not exist in production and answers 404 for every order. Repeat
+     * payments to the same address share the order id and are listed newest
+     * first, so the original is picked by its `sequence`.
      *
      * @return array<string, mixed>|null
      */
     public function getPaymentByOrderId(string $orderId): ?array
     {
-        return $this->getSigned("/v2/payments/order/{$orderId}");
+        $offset = 0;
+
+        do {
+            $page = $this->listPayments([
+                'externalOrderId' => $orderId,
+                'limit' => self::ORDER_PAGE_SIZE,
+                'offset' => $offset,
+            ]);
+
+            foreach ($page['items'] ?? [] as $payment) {
+                if (($payment['externalOrderId'] ?? null) === $orderId
+                    && strtolower((string) ($payment['sequence'] ?? 'original')) === 'original') {
+                    return $payment;
+                }
+            }
+
+            $offset += self::ORDER_PAGE_SIZE;
+        } while ($page !== null && $page['items'] !== [] && $offset < $page['count']);
+
+        return null;
     }
 
     /**
-     * The raw response for our external order id, signed like every other
-     * GET and never thrown on an HTTP status. Payout lookups need the status
-     * code: a 404 means "definitively not found", anything else that is not a
-     * payment means the lookup failed — getPaymentByOrderId() folds both into
-     * null. A timeout surfaces as ConnectionException.
+     * The raw list response for our external order id, never thrown on an
+     * HTTP status. Payout lookups need it: an empty page means "definitively
+     * not found", while a failed request — which listPayments() folds into
+     * null — proves nothing. A timeout surfaces as ConnectionException.
      */
-    public function getPaymentByOrderIdResponse(string $orderId): Response
+    public function getPaymentsByOrderIdResponse(string $orderId): Response
     {
-        $path = "/v2/payments/order/{$orderId}";
-        $query = parse_url($this->baseUrl.$path, PHP_URL_QUERY) ?? '';
-
-        return PspHttp::idempotent()->withHeaders([
-            'x-api-key' => $this->apiKey,
-            'x-api-sign' => $this->sign((string) $query),
-        ])
-            ->acceptJson()
-            ->timeout(30)
-            ->get($this->baseUrl.$path);
+        return $this->getSignedResponse('/v2/payments?'.http_build_query(['externalOrderId' => $orderId]));
     }
 
     /**
@@ -277,20 +294,25 @@ class HeropaymentClient
      */
     private function getSigned(string $path): ?array
     {
-        $query = parse_url($this->baseUrl.$path, PHP_URL_QUERY) ?? '';
-
-        $response = PspHttp::idempotent()->withHeaders([
-            'x-api-key' => $this->apiKey,
-            'x-api-sign' => $this->sign((string) $query),
-        ])
-            ->acceptJson()
-            ->timeout(30)
-            ->get($this->baseUrl.$path);
+        $response = $this->getSignedResponse($path);
 
         if (! $response->successful()) {
             return null;
         }
 
         return $response->json();
+    }
+
+    private function getSignedResponse(string $path): Response
+    {
+        $query = parse_url($this->baseUrl.$path, PHP_URL_QUERY) ?? '';
+
+        return PspHttp::idempotent()->withHeaders([
+            'x-api-key' => $this->apiKey,
+            'x-api-sign' => $this->sign((string) $query),
+        ])
+            ->acceptJson()
+            ->timeout(30)
+            ->get($this->baseUrl.$path);
     }
 }

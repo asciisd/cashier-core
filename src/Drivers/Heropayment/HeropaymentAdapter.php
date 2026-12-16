@@ -49,8 +49,12 @@ class HeropaymentAdapter implements PaymentAdapterInterface
 
     /**
      * Transform a payment status payload into a PaymentResult.
+     *
+     * `$expectedPayment` is what the original invoice asked for, given for a
+     * repeat payment: its own `payAmount` is whatever arrived, and measured
+     * against that it would fund the whole invoice.
      */
-    public function fromProviderPayload(string $transactionId, array $payload): PaymentResult
+    public function fromProviderPayload(string $transactionId, array $payload, ?float $expectedPayment = null): PaymentResult
     {
         $status = $this->mapStatus($payload['status'] ?? null);
 
@@ -60,7 +64,7 @@ class HeropaymentAdapter implements PaymentAdapterInterface
             status: $status,
             amount: (int) round((float) ($payload['priceAmount'] ?? 0)),
             currency: strtoupper((string) ($payload['priceCurrency'] ?? config('cashier-core.currency.default', 'USD'))),
-            metadata: $this->metadataFromPayload($payload),
+            metadata: $this->depositMetadata($payload, $expectedPayment),
             processorResponse: $payload,
             paymentMethodSnapshot: $this->cryptoSnapshot($payload),
         );
@@ -74,33 +78,11 @@ class HeropaymentAdapter implements PaymentAdapterInterface
         $rawStatus = strtolower((string) ($payload['status'] ?? ''));
         $status = $this->mapStatus($rawStatus);
 
-        $metadata = $this->metadataFromPayload($payload);
-
-        // `hold` means the user must pass KYC at Heropayment — surface to admins.
-        if ($rawStatus === 'hold') {
-            $metadata['requires_attention'] = true;
-        }
-
-        // A crypto invoice is a wallet address, so the customer decides what to
-        // send. These generic keys let the webhook processor reconcile the
-        // deposit to what actually arrived without knowing it is Heropayment.
-        // What arrived is `paidAmount`: reading anything else leaves the
-        // reconciliation off and funds an underpayment in full.
-        $metadata += array_filter([
-            'settlement_expected_payment' => $payload['payAmount'] ?? null,
-            'settlement_actually_paid' => self::actuallyPaid($payload),
-            'settlement_reported_amount' => $payload['merchantAmountUsdt'] ?? null,
-        ], fn ($value) => $value !== null);
-
-        if ($rawStatus === 'partially_paid') {
-            $metadata['requires_attention'] = true;
-        }
-
         return new TransactionWebhookUpdate(
             status: $status,
             processorResponse: $payload,
             paymentMethodSnapshot: $this->cryptoSnapshot($payload),
-            metadata: $metadata,
+            metadata: $this->depositMetadata($payload),
             errorMessage: $status === PaymentStatus::Failed ? ($payload['error'] ?? "Heropayment status: {$rawStatus}") : null,
             amount: isset($payload['priceAmount']) ? (int) round((float) $payload['priceAmount']) : null,
             currency: isset($payload['priceCurrency']) ? strtoupper((string) $payload['priceCurrency']) : null,
@@ -170,6 +152,34 @@ class HeropaymentAdapter implements PaymentAdapterInterface
             payload: $payload,
             error: $state === PayoutState::Failed ? (string) ($payload['error'] ?? "Heropayment status: {$raw}") : null,
         );
+    }
+
+    /**
+     * What a callback and a sync both record about a deposit, including the
+     * figures it is reconciled by.
+     *
+     * @param  array<string, mixed>  $payload
+     * @return array<string, mixed>
+     */
+    private function depositMetadata(array $payload, ?float $expectedPayment = null): array
+    {
+        $metadata = $this->metadataFromPayload($payload);
+
+        // `hold` means the user must pass KYC at Heropayment — surface to admins.
+        if (in_array(strtolower((string) ($payload['status'] ?? '')), ['hold', 'partially_paid'], true)) {
+            $metadata['requires_attention'] = true;
+        }
+
+        // A crypto invoice is a wallet address, so the customer decides what to
+        // send. These generic keys let the webhook processor reconcile the
+        // deposit to what actually arrived without knowing it is Heropayment.
+        // What arrived is `paidAmount`: reading anything else leaves the
+        // reconciliation off and funds an underpayment in full.
+        return $metadata + array_filter([
+            'settlement_expected_payment' => $expectedPayment ?? $payload['payAmount'] ?? null,
+            'settlement_actually_paid' => self::actuallyPaid($payload),
+            'settlement_reported_amount' => $payload['merchantAmountUsdt'] ?? null,
+        ], fn ($value) => $value !== null);
     }
 
     /**

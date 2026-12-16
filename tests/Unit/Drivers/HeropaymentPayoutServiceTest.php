@@ -263,7 +263,7 @@ it('treats a 4xx as a clean rejection carrying Heropayments message', function (
 it('resolves a not-unique rejection by looking the payout up', function () {
     HeropaymentPayoutApi::fake([
         'withdrawal' => Http::response(['message' => 'Field externalOrderId for this user is not unique'], 400),
-        'lookup' => Http::response(HeropaymentPayoutApi::withdrawal(['status' => 'sending'])),
+        'lookup' => Http::response(HeropaymentPayoutApi::payments(HeropaymentPayoutApi::withdrawal(['status' => 'sending']))),
     ]);
 
     $receipt = hpService()->send(hpRequest());
@@ -281,7 +281,7 @@ it('reports unknown when not-unique cannot be looked up', function () {
 });
 
 it('reports unknown when not-unique cannot be looked up because the lookup times out', function () {
-    // Ruling: lookup() -> getPaymentByOrderId() can throw ConnectionException on
+    // Ruling: lookup() can throw ConnectionException on
     // a timeout. The not-unique branch in send() must catch that and report it
     // the same way as any other unresolved not-unique rejection, never let the
     // ConnectionException escape uncaught.
@@ -316,12 +316,12 @@ it('checks config and input before sending', function () {
 // --- lookup ------------------------------------------------------------------
 
 it('looks a payout up by order id', function () {
-    HeropaymentPayoutApi::fake(['lookup' => Http::response(HeropaymentPayoutApi::withdrawal(['status' => 'finished']))]);
+    HeropaymentPayoutApi::fake(['lookup' => Http::response(HeropaymentPayoutApi::payments(HeropaymentPayoutApi::withdrawal(['status' => 'finished'])))]);
 
     $receipt = hpService()->lookup('WD-01TEST');
 
     expect($receipt?->state)->toBe(PayoutState::Paid);
-    Http::assertSent(fn (Request $request) => str_ends_with($request->url(), '/v2/payments/order/WD-01TEST'));
+    Http::assertSent(fn (Request $request) => str_contains($request->url(), '/v2/payments?externalOrderId=WD-01TEST'));
 });
 
 it('returns null when the lookup finds nothing', function () {
@@ -332,10 +332,15 @@ it('returns null when the lookup finds nothing', function () {
 
 // --- Final-2: a failed lookup is never "not found" -----------------------------
 
-it('returns null only on a definitive 404', function () {
-    HeropaymentPayoutApi::fake(['lookup' => Http::response(['message' => 'Not found'], 404)]);
+it('signs the query string of a lookup', function () {
+    HeropaymentPayoutApi::fake();
 
-    expect(hpService()->lookup('WD-01TEST'))->toBeNull();
+    hpService()->lookup('WD-01TEST');
+
+    Http::assertSent(fn (Request $request) => $request->hasHeader(
+        'x-api-sign',
+        hash_hmac('sha512', (string) parse_url($request->url(), PHP_URL_QUERY), 'test-secret'),
+    ));
 });
 
 it('throws outcome-unknown when the lookup itself fails', function (mixed $answer) {
@@ -349,8 +354,17 @@ it('throws outcome-unknown when the lookup itself fails', function (mixed $answe
     'timeout' => fn () => fn () => throw new ConnectionException('cURL error 28: timed out'),
     // Never "not found": the 404 did not arrive whole, so it proves nothing.
     'broken after a 404' => fn () => fn () => throw Http::failedRequest(['message' => 'Not found'], 404),
-    '200 no id' => fn () => Http::response(['status' => 'waiting']),
+    // Production answered a missing route this way for payouts that existed.
+    '404' => fn () => Http::response(['message' => 'Route GET:/v2/payments not found', 'error' => 'Not Found', 'statusCode' => 404], 404),
     '200 non-array' => fn () => Http::response('"ok"'),
+    '200 without a page' => fn () => Http::response(['status' => 'waiting']),
+    '200 without a count' => fn () => Http::response(['items' => []]),
+    'count without items' => fn () => Http::response(['count' => 1, 'items' => []]),
+    'item is not a payment' => fn () => Http::response(['count' => 1, 'items' => ['x']]),
+    'payout without an id' => fn () => Http::response(HeropaymentPayoutApi::payments(HeropaymentPayoutApi::withdrawal(['id' => null]))),
+    'another order' => fn () => Http::response(HeropaymentPayoutApi::payments(HeropaymentPayoutApi::withdrawal(['externalOrderId' => 'WD-01TEST-2']))),
+    'a deposit' => fn () => Http::response(HeropaymentPayoutApi::payments(HeropaymentPayoutApi::withdrawal(['transactionType' => 'deposit']))),
+    'two payouts' => fn () => Http::response(HeropaymentPayoutApi::payments(HeropaymentPayoutApi::withdrawal(), HeropaymentPayoutApi::withdrawal(['id' => 'hero-wd-2']))),
 ]);
 
 it('reports unknown when not-unique is followed by a failed lookup', function () {

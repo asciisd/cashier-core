@@ -180,15 +180,19 @@ estimate with the first live payout's `merchantAmountUsdt`. A payout coin whose
 withdrawal fee row is missing, null or non-numeric refuses the payout
 (`quote_unavailable`); it is never estimated as a zero fee.
 
-## 14. An unknown order id is answered with HTTP 404 — **Unverified**
+## 14. `GET /v2/payments/order/{id}` does not exist — **Verified 2026-12-16**
 
-`HeropaymentPayoutService::lookup()` (via
-`HeropaymentClient::getPaymentByOrderIdResponse()`) reads only a 404 from
-`GET /v2/payments/order/{id}` as "no such payout". Any other answer — a 5xx,
-another 4xx, a timeout, a 2xx without an `id` — is "lookup failed" and throws
-`PayoutOutcomeUnknownException`. The docs do not say what the endpoint returns
-for an order it has never seen. Until that is confirmed, a payout whose send
-was unknown stays Unknown (fail-safe: never resent) unless the lookup returns
-404; `WithdrawalWorkflow::syncPayout()` only moves an unknown payout to Failed
-on that 404, and only once its send claim has expired. Confirm with a lookup of
-a made-up order id against production.
+The docs list it, but production answers 404 `Route GET:/v2/payments/order/... not
+found` for every order, including finished payouts. Never read a 404 from this
+API as "no such payment".
+
+Look an order up with `GET /v2/payments?externalOrderId={id}`. The match is exact
+and case-sensitive, and an unknown id is a 200 with `{count: 0, items: []}`. Items
+carry the same fields as `GET /v2/payments/{id}`. Repeat payments share the order
+id and are listed newest first, so pick `sequence: original` (entry 1). The
+`payAddress` filter does not match a payout's destination (`outcomeAddress`).
+
+`HeropaymentPayoutService::lookup()` reads only that empty list as "no such
+payout". Everything else throws `PayoutOutcomeUnknownException`, because
+`WithdrawalWorkflow::syncPayout()` moves an unknown payout to Failed on "not
+found", which allows a refund or a new send.

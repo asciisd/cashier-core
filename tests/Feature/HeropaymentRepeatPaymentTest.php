@@ -12,6 +12,7 @@ use Asciisd\CashierCore\Events\DepositHeldForReview;
 use Asciisd\CashierCore\Events\RepeatPaymentReceived;
 use Asciisd\CashierCore\Jobs\ProcessPaymentProviderWebhook;
 use Asciisd\CashierCore\Models\Transaction;
+use Asciisd\CashierCore\Services\PaymentService;
 use Asciisd\CashierCore\Services\Webhooks\WebhookProcessor;
 use Asciisd\CashierCore\Tests\Fixtures\HeropaymentPayoutApi;
 use Asciisd\CashierCore\Testing\FakeLedger;
@@ -216,14 +217,89 @@ it('holds a repeat it cannot measure against the original invoice', function () 
     Event::assertDispatched(DepositHeldForReview::class);
 });
 
-it('syncs a repeat payment by its own payment id', function () {
-    Http::fake(['hero.test/v2/payments/'.REPEAT_SECOND_PAYMENT => Http::response(secondPaymentCallback())]);
+/**
+ * Heropayment's list filtered by order id, newest first, beside the lookup by
+ * payment id. Any other path answers 404, as production does.
+ *
+ * @param  list<array<string, mixed>>  $items
+ */
+function fakeHeropaymentLookups(array $items): void
+{
+    Http::fake(function (Request $request) use ($items) {
+        $path = (string) parse_url($request->url(), PHP_URL_PATH);
+        parse_str((string) parse_url($request->url(), PHP_URL_QUERY), $query);
 
-    $result = app(ConnectionRegistry::class)->get('heropayment')
-        ->retrieve(REPEAT_ORDER_ID.HeropaymentProvider::REPEAT_SEPARATOR.REPEAT_SECOND_PAYMENT);
+        if ($path === '/v2/payments') {
+            $found = array_values(array_filter($items, fn (array $item) => $item['externalOrderId'] === ($query['externalOrderId'] ?? null)));
 
-    expect($result->status)->toBe(PaymentStatus::Succeeded);
-    Http::assertSent(fn (Request $request) => str_ends_with($request->url(), '/v2/payments/'.REPEAT_SECOND_PAYMENT));
+            return Http::response([
+                'count' => count($found),
+                'items' => array_slice($found, (int) ($query['offset'] ?? 0), (int) ($query['limit'] ?? 50)),
+            ]);
+        }
+
+        foreach ($items as $item) {
+            if ($path === '/v2/payments/'.$item['id']) {
+                return Http::response($item);
+            }
+        }
+
+        return Http::response(['message' => "Route GET:{$path} not found", 'error' => 'Not Found', 'statusCode' => 404], 404);
+    });
+}
+
+it('syncs a repeat payment for its share of the original invoice', function () {
+    fakeHeropaymentLookups([secondPaymentCallback(), repeatCallback()]);
+
+    $repeat = repeatOriginal(['provider_transaction_id' => REPEAT_ORDER_ID.HeropaymentProvider::REPEAT_SEPARATOR.REPEAT_SECOND_PAYMENT]);
+
+    expect(app(PaymentService::class)->syncTransaction($repeat))->toBeTrue();
+
+    $share = round(2500 * 398.5 / REPEAT_ORIGINAL_EXPECTED, 2);
+
+    expect($repeat->fresh()->status)->toBe(PaymentStatus::Succeeded)
+        ->and((float) $repeat->fresh()->amount)->toBe($share);
+    $this->ledger->assertMoved('credit', fn (array $m) => $m['amount'] === $share);
+});
+
+it('does not sync a repeat payment whose original cannot be found', function () {
+    fakeHeropaymentLookups([secondPaymentCallback()]);
+
+    $repeat = repeatOriginal(['provider_transaction_id' => REPEAT_ORDER_ID.HeropaymentProvider::REPEAT_SEPARATOR.REPEAT_SECOND_PAYMENT]);
+
+    expect(app(PaymentService::class)->syncTransaction($repeat))->toBeFalse()
+        ->and($repeat->fresh()->status)->toBe(PaymentStatus::Pending);
+    $this->ledger->assertNothingMoved();
+});
+
+it('syncs an underpaid deposit only for what arrived, never from a repeat payment', function () {
+    fakeHeropaymentLookups([secondPaymentCallback(), repeatCallback(['status' => 'partially_paid'])]);
+
+    $original = repeatOriginal();
+
+    expect(app(PaymentService::class)->syncTransaction($original))->toBeTrue();
+
+    $share = round(2500 * 2498.5 / REPEAT_ORIGINAL_EXPECTED, 2);
+
+    expect($original->fresh()->status)->toBe(PaymentStatus::Succeeded)
+        ->and($original->fresh()->metadata['heropayment_payment_id'])->toBe(REPEAT_ORIGINAL_PAYMENT)
+        ->and((float) $original->fresh()->amount)->toBe($share);
+    $this->ledger->assertMoved('credit', fn (array $m) => $m['amount'] === $share);
+});
+
+it('finds the original behind more than a page of repeat payments', function () {
+    $repeats = array_map(fn (int $i) => secondPaymentCallback(['id' => "repeat-{$i}", 'sequence' => "seq-{$i}"]), range(1, 60));
+    fakeHeropaymentLookups([...$repeats, repeatCallback()]);
+
+    $payment = app(ConnectionRegistry::class)->get('heropayment')->retrieve(REPEAT_ORDER_ID);
+
+    expect($payment?->metadata['heropayment_payment_id'])->toBe(REPEAT_ORIGINAL_PAYMENT);
+});
+
+it('finds no deposit for an order id Heropayment does not know', function () {
+    fakeHeropaymentLookups([]);
+
+    expect(app(ConnectionRegistry::class)->get('heropayment')->retrieve('DEP-UNKNOWN'))->toBeNull();
 });
 
 it('recovers repeat payments from the payment list', function () {

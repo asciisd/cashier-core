@@ -256,7 +256,7 @@ it('re-uses the same order id when resending an unknown payout that lookup canno
     expect($result->ok)->toBeTrue()
         ->and($transaction->fresh()->provider_transaction_id)->toBe('WD-01TEST');
 
-    Http::assertSent(fn (Request $request) => str_ends_with($request->url(), '/v2/payments/order/WD-01TEST'));
+    Http::assertSent(fn (Request $request) => str_contains($request->url(), '/v2/payments?externalOrderId=WD-01TEST'));
 });
 
 // --- Review Focus 5 ---------------------------------------------------------
@@ -457,7 +457,7 @@ it('logs critically and changes nothing when finished arrives for a cancelled wi
 // --- syncPayout -------------------------------------------------------------------
 
 it('syncs a sent payout from the provider', function () {
-    HeropaymentPayoutApi::fake(['lookup' => Http::response(HeropaymentPayoutApi::withdrawal(['status' => 'finished']))]);
+    HeropaymentPayoutApi::fake(['lookup' => Http::response(HeropaymentPayoutApi::payments(HeropaymentPayoutApi::withdrawal(['status' => 'finished'])))]);
 
     $transaction = hpWithdrawal(['payout_state' => PayoutState::Sent]);
 
@@ -549,7 +549,7 @@ it('refuses to resend an unknown payout when the lookup times out', function () 
 });
 
 it('applies an unknown payout found at the provider without sending again', function () {
-    HeropaymentPayoutApi::fake(['lookup' => Http::response(HeropaymentPayoutApi::withdrawal(['status' => 'sending']))]);
+    HeropaymentPayoutApi::fake(['lookup' => Http::response(HeropaymentPayoutApi::payments(HeropaymentPayoutApi::withdrawal(['status' => 'sending'])))]);
 
     $transaction = hpWithdrawal(['payout_state' => PayoutState::Unknown]);
 
