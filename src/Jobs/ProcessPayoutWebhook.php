@@ -106,7 +106,8 @@ class ProcessPayoutWebhook implements ShouldBeUnique, ShouldQueue
         // Heropayments can call back before sendPayout() has saved its result.
         // An unknown payout's claim is held on purpose and the callback is
         // exactly what resolves it, so only a live send is waited for.
-        if ($transaction->payout_state !== PayoutState::Unknown && $claims->hasFreshClaim($transaction)) {
+        if ($workflow->isSending($transaction)
+            || ($transaction->payout_state !== PayoutState::Unknown && $claims->hasFreshClaim($transaction))) {
             $this->release(self::SETTLE_DELAY_SECONDS);
 
             return;

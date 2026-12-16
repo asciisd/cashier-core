@@ -40,6 +40,7 @@ use Asciisd\CashierCore\Support\TransferClaim;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -64,6 +65,19 @@ class WithdrawalWorkflow
      * to block a genuine second withdrawal.
      */
     private const DUPLICATE_WINDOW_SECONDS = 30;
+
+    /**
+     * Metadata key set, with payout_state unknown, right before a payout is
+     * posted and dropped with its outcome. A leftover key means the sender
+     * died in between and the payout may exist at the provider.
+     */
+    public const SENDING_KEY = 'payout_sending_at';
+
+    /**
+     * How long a send may still be running: longer than any driver's HTTP
+     * timeout. After it, a callback no longer waits for the sender.
+     */
+    private const SENDING_MINUTES = 2;
 
     public function __construct(
         private readonly FundsLedger $ledger,
@@ -387,6 +401,9 @@ class WithdrawalWorkflow
      * row as it was. A rejection marks the payout failed for an admin to fix
      * and resend. An ambiguous outcome marks it unknown and keeps the claim,
      * so nothing — not a resend, not a cancel — acts until it is resolved.
+     * The row is already unknown when the payout is posted, so a process that
+     * dies before saving the outcome leaves the same locked row behind. That
+     * needs the write committed: never call this inside a DB transaction.
      * `status` stays Processing throughout; the customer never sees PSP state.
      */
     public function sendPayout(Transaction $transaction, Actor $actor): Result
@@ -482,10 +499,13 @@ class WithdrawalWorkflow
             return Result::failed((string) $preflight->message);
         }
 
-        // Saved before the POST, so a callback for the new id finds the row
-        // (and waits on the claim) even when it beats the create response.
-        if ($orderId !== (string) $claimed->provider_transaction_id) {
-            $this->recordAttempt($claimed, $orderId);
+        $stateBefore = $claimed->payout_state;
+        $errorBefore = $claimed->metadata['payout_error'] ?? null;
+
+        // Saved before the POST: a callback for a new id finds the row, and a
+        // sender that dies mid-send leaves it unknown instead of unsent.
+        if (! $this->markSending($claimed, $orderId)) {
+            return Result::failed('This withdrawal changed state while the payout was being checked. Nothing was sent.');
         }
 
         try {
@@ -509,7 +529,10 @@ class WithdrawalWorkflow
         } catch (PayoutOutcomeUnknownException $e) {
             return $this->markPayoutOutcomeUnknown($claimed, $actor, $orderId, $e->getMessage());
         } catch (PaymentProcessingException $e) {
-            $this->transferClaim->release($claimed);
+            // The driver refused before posting: the row is unsent again.
+            $this->writeSendOutcome($claimed, 'not-sent', [
+                'payout_state' => $stateBefore,
+            ], ['payout_error' => $errorBefore], keepClaim: false);
 
             return Result::failed($e->getMessage());
         } catch (Throwable $e) {
@@ -535,6 +558,10 @@ class WithdrawalWorkflow
         // customer has had WithdrawalMarkedPaid, and "sent" would follow it.
         if ($written) {
             WithdrawalPayoutSent::dispatch($claimed, $actor);
+        }
+
+        if (! $written && $claimed->payout_state === PayoutState::Failed) {
+            return Result::failed('The provider accepted the payout and then reported it failed. Check the error before sending it again.');
         }
 
         // A "not unique" send resolves to the existing payout, which may
@@ -598,7 +625,7 @@ class WithdrawalWorkflow
 
             // Any write here also drops a leftover send claim: once the PSP has
             // answered, an unknown send is resolved and must not stay locked.
-            $metadata = Arr::except($locked->metadata ?? [], [TransferClaim::METADATA_KEY]);
+            $metadata = Arr::except($locked->metadata ?? [], [TransferClaim::METADATA_KEY, self::SENDING_KEY]);
 
             $attributes = [
                 'payout_state' => $receipt->state,
@@ -830,7 +857,7 @@ class WithdrawalWorkflow
                 return null;
             }
 
-            $metadata = Arr::except($locked->metadata ?? [], [TransferClaim::METADATA_KEY]);
+            $metadata = Arr::except($locked->metadata ?? [], [TransferClaim::METADATA_KEY, self::SENDING_KEY]);
             $metadata['payout_error'] = $error;
 
             $locked->update([
@@ -903,7 +930,7 @@ class WithdrawalWorkflow
                 return null;
             }
 
-            $metadata = Arr::except($locked->metadata ?? [], [TransferClaim::METADATA_KEY]);
+            $metadata = Arr::except($locked->metadata ?? [], [TransferClaim::METADATA_KEY, self::SENDING_KEY]);
             $metadata['payout_error'] = "No payout found at the provider for order {$orderId} after an unknown send.";
 
             $locked->update([
@@ -963,35 +990,75 @@ class WithdrawalWorkflow
     }
 
     /**
-     * Persist a resend's new order id — and the attempt it replaces — under
-     * the row lock, keeping the send claim. Refreshes `$claimed` in place.
+     * Whether a process may be posting this payout right now. A callback
+     * waits for it; a marker past the window belongs to a sender that died.
      */
-    private function recordAttempt(Transaction $claimed, string $orderId): void
+    public function isSending(Transaction $transaction): bool
+    {
+        $since = $transaction->metadata[self::SENDING_KEY] ?? null;
+
+        return $since !== null
+            && $this->transferClaim->hasFreshClaim($transaction)
+            && Carbon::parse((string) $since)->gt(now()->subMinutes(self::SENDING_MINUTES));
+    }
+
+    /**
+     * Save, under the row lock and keeping the send claim, that this payout is
+     * about to be posted: unknown until its outcome is written, under the order
+     * id it goes out with (a resend's replaced attempt is kept). Refreshes
+     * `$claimed` in place.
+     *
+     * @return bool false when the row moved on since it was claimed (the
+     *              provider reported an earlier attempt paid); nothing may be posted
+     */
+    private function markSending(Transaction $claimed, string $orderId): bool
     {
         $row = DB::transaction(function () use ($claimed, $orderId): ?Transaction {
             $locked = $this->lockedWithdrawal($claimed);
 
-            if (! $locked) {
+            if (! $locked
+                || $locked->status !== PaymentStatus::Processing
+                || $locked->payout_state !== $claimed->payout_state
+                || $locked->provider_transaction_id !== $claimed->provider_transaction_id) {
                 return null;
             }
 
-            $locked->update($this->withAttempt($locked, $orderId, [], []));
+            $locked->update($this->withAttempt($locked, $orderId, [
+                'payout_state' => PayoutState::Unknown,
+            ], [
+                // Written again: a callback during the preflight drops the claim.
+                TransferClaim::METADATA_KEY => now()->toIso8601String(),
+                self::SENDING_KEY => now()->toIso8601String(),
+                'payout_error' => 'The send started but its outcome was not saved.',
+            ]));
 
             return $locked;
         });
 
-        if ($row !== null) {
-            $claimed->setRawAttributes($row->getAttributes(), true);
+        if ($row === null) {
+            $claim = $claimed->metadata[TransferClaim::METADATA_KEY] ?? null;
+
+            // Only our own claim: whoever moved the row on may hold a newer one.
+            if (($claimed->refresh()->metadata[TransferClaim::METADATA_KEY] ?? null) === $claim) {
+                $this->transferClaim->release($claimed);
+            }
+
+            return false;
         }
+
+        $claimed->setRawAttributes($row->getAttributes(), true);
+
+        return true;
     }
 
     /**
      * Write a send's outcome onto a freshly locked row, merging into its
      * current metadata rather than the copy read before the POST — a
-     * callback may have landed in between. A row that is already Paid or no
-     * longer Processing is left alone. Refreshes `$claimed` in place.
+     * callback may have landed in between. A row that is already Paid, no
+     * longer Processing, reported failed meanwhile, or gone out again under
+     * another order id is left alone. Refreshes `$claimed` in place.
      *
-     * @param  string  $outcome  `sent`, `rejected` or `unknown` — for the log
+     * @param  string  $outcome  `sent`, `rejected`, `unknown` or `not-sent` — for the log
      * @param  array<string, mixed>  $attributes
      * @param  array<string, mixed>  $metadata
      * @param  bool  $keepClaim  true for an unknown outcome: the claim blocks resend and cancel
@@ -1006,7 +1073,10 @@ class WithdrawalWorkflow
                 return null;
             }
 
-            if ($locked->payout_state === PayoutState::Paid || $locked->status !== PaymentStatus::Processing) {
+            // markSending() left it unknown, so Failed was reported by the provider since.
+            if (in_array($locked->payout_state, [PayoutState::Paid, PayoutState::Failed], true)
+                || $locked->status !== PaymentStatus::Processing
+                || $locked->provider_transaction_id !== $claimed->provider_transaction_id) {
                 TransactionLogger::withdrawalPayoutUpdateIgnored($locked->id, $locked->status->value, $locked->payout_state?->value, $outcome, 'send');
 
                 $claimed->setRawAttributes($locked->getAttributes(), true);
@@ -1014,7 +1084,7 @@ class WithdrawalWorkflow
                 return null;
             }
 
-            $merged = array_merge($locked->metadata ?? [], $metadata);
+            $merged = Arr::except(array_merge($locked->metadata ?? [], $metadata), [self::SENDING_KEY]);
 
             if (! $keepClaim) {
                 unset($merged[TransferClaim::METADATA_KEY]);
@@ -1173,7 +1243,7 @@ class WithdrawalWorkflow
     }
 
     /**
-     * The attributes for a new send attempt (see recordAttempt()); when the
+     * The attributes for a new send attempt (see markSending()); when the
      * attempt uses a new order id, the previous attempt is appended to
      * `payout_attempts` and the row moves to the new id so callbacks still
      * correlate.
