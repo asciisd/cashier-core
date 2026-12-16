@@ -1,4 +1,4 @@
-## Unreleased
+## 3.7.5
 
 - Heropayment lookups by order id work. They called the documented `GET /v2/payments/order/{id}`, which does not exist in production and answers 404 for every order, and that 404 was read as "not found". So an unknown payout could be marked failed by `syncPayout()`, and then refunded or sent again under a new order id, although it had landed. `HeropaymentPayoutService::lookup()` now reads `GET /v2/payments?externalOrderId=`: only a well-formed empty list is "not found". Any HTTP error (a 404 included) or any other answer throws `PayoutOutcomeUnknownException`.
 - Deposit sync used the same route and never found a Heropayment deposit. It now does, and it carries the same settlement figures as a callback, so an underpaid deposit recovered by sync is credited only for what arrived.
