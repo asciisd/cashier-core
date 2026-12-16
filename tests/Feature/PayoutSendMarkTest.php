@@ -233,3 +233,18 @@ it('makes a callback wait for a live send, but not for one whose sender died', f
     expect($transaction->fresh()->payout_state)->toBe(PayoutState::Paid)
         ->and($transaction->fresh()->metadata)->not->toHaveKey(WithdrawalWorkflow::SENDING_KEY);
 });
+
+it('never applies an answer about an earlier attempt to the one sent since', function (PayoutState $answer) {
+    $asked = markWithdrawal(['payout_state' => PayoutState::Sent]);
+    Transaction::query()->findOrFail($asked->id)->update(['provider_transaction_id' => 'WD-01TEST-2']);
+
+    $applied = app(WithdrawalWorkflow::class)->applyPayoutUpdate(
+        $asked,
+        new PayoutReceipt(reference: 'hero-wd-1', rawStatus: $answer->value, state: $answer, payload: []),
+        'sync',
+    );
+
+    expect($applied)->toBeFalse()
+        ->and($asked->fresh()->payout_state)->toBe(PayoutState::Sent)
+        ->and($asked->fresh()->status)->toBe(PaymentStatus::Processing);
+})->with([PayoutState::Failed, PayoutState::Paid]);

@@ -596,6 +596,14 @@ class WithdrawalWorkflow
                 return null;
             }
 
+            // The answer is about the order id the caller asked for. The row may
+            // have gone out again since, and it says nothing about that payout.
+            if ($locked->provider_transaction_id !== $transaction->provider_transaction_id) {
+                TransactionLogger::withdrawalPayoutUpdateIgnored($locked->id, $locked->status->value, $locked->payout_state?->value, $receipt->rawStatus, $source);
+
+                return null;
+            }
+
             if ($expectedState !== null && ($locked->payout_state !== $expectedState || $this->transferClaim->hasFreshClaim($locked))) {
                 TransactionLogger::withdrawalPayoutUpdateIgnored($locked->id, $locked->status->value, $locked->payout_state?->value, $receipt->rawStatus, $source);
 

@@ -2,6 +2,7 @@
 
 - `WithdrawalWorkflow::sendPayout()` can no longer lead to a second payout when the sending process dies. The row is saved as `payout_state = unknown` (with `metadata.payout_sending_at`, `WithdrawalWorkflow::SENDING_KEY`) right before the payout is posted, so a process that dies before saving the outcome leaves an unknown payout: a resend looks it up first, and cancel is refused. Until now the row still read as unsent or failed once its claim went stale after 10 minutes, and was posted again: under a new order id for a Heropayments resend, and with nothing to stop a duplicate at Digiblox. Hosts must not call `sendPayout()` inside a database transaction: the mark has to be committed before the payout is posted.
 - Nothing is posted when the provider reports an earlier attempt paid (or the row changes in any other way) while a resend's balance check runs.
+- `applyPayoutUpdate()` ignores an answer about an earlier attempt's order id (a slow lookup or poll that returns after the payout was sent again). It used to mark the newer, live payout failed, which allowed another send.
 - A failure reported while the send was in flight is kept; the late "sent" answer used to overwrite it.
 - `ProcessPayoutWebhook` waits for a live send for at most 2 minutes (`WithdrawalWorkflow::isSending()`), so a callback for a payout whose sender died is applied instead of retried until it fails.
 - No migration and no new event. A host that shows `payout_state` sees `unknown` for the seconds a send takes.
