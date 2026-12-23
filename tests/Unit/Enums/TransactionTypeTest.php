@@ -15,6 +15,16 @@ it('describes an IB payout as an incoming IB Payout, not a bonus', function () {
         ->and($type)->not->toBe(TransactionType::Bonus);
 });
 
+it('describes a credit as incoming, and neither a deposit nor a bonus', function () {
+    $type = TransactionType::from('credit');
+
+    expect($type)->toBe(TransactionType::Credit)
+        ->and($type->label())->toBe('Credit')
+        ->and($type->mt5Prefix())->toBe('CRD')
+        ->and($type->isCredit())->toBeTrue()
+        ->and($type->isTransfer())->toBeFalse();
+});
+
 it('gives every type a label, an MT5 prefix and a direction', function (TransactionType $type) {
     expect($type->label())->not->toBe('')
         ->and($type->mt5Prefix())->not->toBe('')

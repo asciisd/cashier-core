@@ -17,6 +17,12 @@ enum TransactionType: string
      */
     case IbPayout = 'ib_payout';
 
+    /**
+     * Credit funds on the trading account: they can be traded with but not
+     * withdrawn, and they are not a deposit or a Bonus paid into the balance.
+     */
+    case Credit = 'credit';
+
     public function label(): string
     {
         return match ($this) {
@@ -27,6 +33,7 @@ enum TransactionType: string
             self::TransferFrom => 'Transfer From',
             self::TransferTo => 'Transfer To',
             self::IbPayout => 'IB Payout',
+            self::Credit => 'Credit',
         };
     }
 
@@ -34,7 +41,8 @@ enum TransactionType: string
      * MT5 comment prefix for each transaction type.
      *
      * DEP = Deposit, FTD = First Time Deposit (handled in Transaction model),
-     * WDL = Withdrawal, REF = Refund, BNS = Bonus, IBP = IB Payout.
+     * WDL = Withdrawal, REF = Refund, BNS = Bonus, IBP = IB Payout,
+     * CRD = Credit.
      * Transfers use full words for readability in MT5.
      */
     public function mt5Prefix(): string
@@ -47,13 +55,14 @@ enum TransactionType: string
             self::TransferFrom => 'transfer from',
             self::TransferTo => 'transfer to',
             self::IbPayout => 'IBP',
+            self::Credit => 'CRD',
         };
     }
 
     public function isCredit(): bool
     {
         return match ($this) {
-            self::Deposit, self::Bonus, self::TransferTo, self::IbPayout => true,
+            self::Deposit, self::Bonus, self::TransferTo, self::IbPayout, self::Credit => true,
             self::Withdrawal, self::Refund, self::TransferFrom => false,
         };
     }
