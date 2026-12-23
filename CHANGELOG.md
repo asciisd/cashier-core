@@ -1,4 +1,4 @@
-## Unreleased
+## 3.8.0
 
 - New `TransactionType::Credit` (`credit`, label "Credit", MT5 prefix `CRD`, incoming): credit funds given on the trading account, which can be traded with but not withdrawn. The engine never creates or posts one; the host does. Hosts with an exhaustive `match` on `TransactionType` must add the case.
 
