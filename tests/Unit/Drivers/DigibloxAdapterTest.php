@@ -55,8 +55,8 @@ describe('mapTransferStatus', function () {
         expect($this->adapter->mapTransferStatus('CONFIRMED'))->toBe(PaymentStatus::Succeeded);
     });
 
-    it('maps all four terminal failures to Failed', function () {
-        foreach (['FAILED', 'REJECTED', 'DROPPED', 'EXPIRED'] as $status) {
+    it('maps every terminal failure to Failed', function () {
+        foreach (['FAILED', 'REJECTED', 'DROPPED', 'EXPIRED', 'CANCELLED_BY_CUSTOMER'] as $status) {
             expect($this->adapter->mapTransferStatus($status))->toBe(PaymentStatus::Failed);
         }
     });

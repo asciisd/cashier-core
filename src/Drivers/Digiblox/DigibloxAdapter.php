@@ -20,6 +20,16 @@ use Asciisd\CashierCore\Enums\PaymentStatus;
 class DigibloxAdapter
 {
     /**
+     * Transfer statuses that mean no money left and none will. The spec lists
+     * the first four and says a cancelled transfer is REJECTED, but production
+     * answers CANCELLED_BY_CUSTOMER for one cancelled in the merchant's own
+     * Digiblox account ("customer" is us, not the payee). Add a status only
+     * once Digiblox is seen to answer it for a transfer that never went out:
+     * a payout listed here can be sent again or refunded.
+     */
+    public const TRANSFER_FAILURES = ['FAILED', 'REJECTED', 'DROPPED', 'EXPIRED', 'CANCELLED_BY_CUSTOMER'];
+
+    /**
      * Relative tolerance for coverage. Absorbs decimal representation noise
      * without masking a genuine shortfall: at 1e-9 a 150.99 order is not
      * covered by 150.01, but the real 15023.8306 row is.
@@ -63,9 +73,11 @@ class DigibloxAdapter
      */
     public function mapTransferStatus(mixed $providerStatus): PaymentStatus
     {
-        return match (strtoupper((string) $providerStatus)) {
-            'CONFIRMED' => PaymentStatus::Succeeded,
-            'FAILED', 'REJECTED', 'DROPPED', 'EXPIRED' => PaymentStatus::Failed,
+        $status = strtoupper((string) $providerStatus);
+
+        return match (true) {
+            $status === 'CONFIRMED' => PaymentStatus::Succeeded,
+            in_array($status, self::TRANSFER_FAILURES, true) => PaymentStatus::Failed,
             default => PaymentStatus::Pending,
         };
     }

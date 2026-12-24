@@ -847,12 +847,13 @@ Note: **no `/v3` segment** here, unlike the create call.
 | `FINALIZE` | in progress | Confirmed on-chain, finalizing internal bookkeeping. **Not yet terminal — keep polling.** |
 | `CONFIRMED` | **terminal success** | Key "withdrawal succeeded" off this. |
 | `FAILED` | terminal failure | Policy rejection or blockchain-level failure. |
-| `REJECTED` | terminal failure | Canceled by the initiator or an admin. |
+| `REJECTED` | terminal failure | Canceled by the initiator or an admin (per the spec; see `CANCELLED_BY_CUSTOMER`). |
+| `CANCELLED_BY_CUSTOMER` | terminal failure | **Not in the spec; seen in production 2026-12-14.** Cancelled in the merchant's own Digiblox account: `cancelled_at` set, `tx_hash` null. |
 | `DROPPED` | terminal failure | Broadcast dropped from the network, not replaced. |
 | `EXPIRED` | terminal failure | Expired without completion. |
 
 > **Defensive polling.** `status` is **not a strict enum**. `CONFIRMED` →
-> terminal success; `FAILED`/`REJECTED`/`DROPPED`/`EXPIRED` → terminal failure;
+> terminal success; `FAILED`/`REJECTED`/`DROPPED`/`EXPIRED`/`CANCELLED_BY_CUSTOMER` → terminal failure;
 > **any other value, including unlisted ones, → still in progress.**
 
 Errors: `401 Unauthorized`/`Invalid access token`, `404 Not Found` (id doesn't
@@ -1012,7 +1013,7 @@ Withdrawal payouts are implemented by `DigibloxPayoutService` (SendsPayouts) via
 | Digiblox (transfer) | Internal |
 |---|---|
 | `CONFIRMED` | success |
-| `FAILED`, `REJECTED`, `DROPPED`, `EXPIRED` | failed |
+| `FAILED`, `REJECTED`, `DROPPED`, `EXPIRED`, `CANCELLED_BY_CUSTOMER` | failed |
 | everything else (incl. unknown) | pending |
 
 ---

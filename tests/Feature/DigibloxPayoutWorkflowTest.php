@@ -98,6 +98,30 @@ it('sends, then a sync with the stored reference closes the withdrawal as paid',
     Event::assertDispatched(WithdrawalMarkedPaid::class);
 });
 
+it('frees a payout cancelled in the Digiblox account to be sent again', function () {
+    Event::fake([WithdrawalPayoutFailed::class]);
+    dbxApi([
+        'transfer' => Http::sequence()
+            ->push(['id' => 'Qk1Z', 'status' => 'QUEUED'], 202)
+            ->push(['id' => 'Rm2Y', 'status' => 'QUEUED'], 202),
+        'status' => Http::response(['api_data' => ['transfer' => [
+            'id' => 'Qk1Z', 'status' => 'CANCELLED_BY_CUSTOMER', 'tx_hash' => null, 'user_note' => 'WD-01TEST',
+        ]]]),
+    ]);
+
+    dbxWorkflow()->sendPayout($transaction = dbxWithdrawal(), dbxActor());
+    dbxWorkflow()->syncPayout($transaction->fresh(), dbxActor());
+
+    $fresh = $transaction->fresh();
+    expect($fresh->status)->toBe(PaymentStatus::Processing)
+        ->and($fresh->payout_state)->toBe(PayoutState::Failed);
+    Event::assertDispatched(WithdrawalPayoutFailed::class);
+
+    expect(dbxWorkflow()->sendPayout($fresh, dbxActor())->ok)->toBeTrue()
+        ->and($transaction->fresh()->payout_reference)->toBe('Rm2Y')
+        ->and($transaction->fresh()->provider_transaction_id)->not->toBe('WD-01TEST');
+});
+
 it('marks a 5xx send unknown, announces it, and blocks a resend', function () {
     Event::fake([WithdrawalPayoutOutcomeUnknown::class]);
     dbxApi(['transfer' => Http::response(['message' => 'boom'], 500)]);

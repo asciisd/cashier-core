@@ -35,8 +35,6 @@ use Illuminate\Http\Client\RequestException;
  */
 final class DigibloxPayoutService implements SendsPayouts
 {
-    private const FAILED = ['FAILED', 'REJECTED', 'DROPPED', 'EXPIRED'];
-
     private DigibloxTransferService $transfers;
 
     /** @param array<string, mixed> $config */
@@ -133,7 +131,7 @@ final class DigibloxPayoutService implements SendsPayouts
 
         $state = match (true) {
             $status === 'CONFIRMED' => PayoutState::Paid,
-            in_array($status, self::FAILED, true) => PayoutState::Failed,
+            in_array($status, DigibloxAdapter::TRANSFER_FAILURES, true) => PayoutState::Failed,
             default => PayoutState::Sent,
         };
 

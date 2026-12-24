@@ -297,12 +297,12 @@ describe('status', function () {
             ->toBe(Asciisd\CashierCore\Enums\PaymentStatus::Pending);
     });
 
-    it('reports a terminal failure for each documented failure state', function (string $status) {
+    it('reports a terminal failure for each failure state', function (string $status) {
         Http::fake(fakeTransfer($status));
 
         expect(transferService()->status('X')['mapped'])
             ->toBe(Asciisd\CashierCore\Enums\PaymentStatus::Failed);
-    })->with(['FAILED', 'REJECTED', 'DROPPED', 'EXPIRED']);
+    })->with(['FAILED', 'REJECTED', 'DROPPED', 'EXPIRED', 'CANCELLED_BY_CUSTOMER']);
 
     it('percent-encodes the transfer id so a / or + in an opaque id cannot split the path', function () {
         // Digiblox ids are double base64, using the standard alphabet

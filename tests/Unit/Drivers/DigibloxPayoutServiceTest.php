@@ -126,6 +126,7 @@ it('maps transfer statuses to payout states', function (string $raw, PayoutState
     'rejected' => ['REJECTED', PayoutState::Failed],
     'dropped' => ['DROPPED', PayoutState::Failed],
     'expired' => ['EXPIRED', PayoutState::Failed],
+    'cancelled in the Digiblox account' => ['CANCELLED_BY_CUSTOMER', PayoutState::Failed],
     'finalize' => ['FINALIZE', PayoutState::Sent],
     'queued' => ['QUEUED', PayoutState::Sent],
     'unlisted' => ['SOMETHING_NEW', PayoutState::Sent],
