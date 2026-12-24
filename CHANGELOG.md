@@ -1,3 +1,7 @@
+## 3.8.1
+
+- A Digiblox payout cancelled in the merchant's Digiblox account is now a failed payout. Digiblox answers `CANCELLED_BY_CUSTOMER` for it, a status its documentation does not list, and the driver read it as still in flight, so the withdrawal could be neither paid again nor refunded. It now moves to `PayoutState::Failed` and stays Processing for an admin to decide. Any other unlisted status still counts as in flight.
+
 ## 3.8.0
 
 - New `TransactionType::Credit` (`credit`, label "Credit", MT5 prefix `CRD`, incoming): credit funds given on the trading account, which can be traded with but not withdrawn. The engine never creates or posts one; the host does. Hosts with an exhaustive `match` on `TransactionType` must add the case.
